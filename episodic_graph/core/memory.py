@@ -4,6 +4,8 @@ from sentence_transformers import SentenceTransformer
 from episodic_graph.core import db
 import numpy as np
 
+from typing import List, Any
+
 # DEVIL MODE: Prevent PyTorch from spinning up OpenMP threads and starving the asyncio event loop
 torch.set_num_threads(1)
 
@@ -17,7 +19,18 @@ class EpisodicMemoryManager:
     to inject into the current context window without exhausting it.
     """
     @staticmethod
-    async def store_memory(agent_id: str, content: str, importance: float = 1.0):
+    async def store_memory(agent_id: str, content: str, importance: float = 1.0) -> None:
+        """
+        Stores an episodic memory block into the database with a computed vector embedding.
+        
+        Args:
+            agent_id: Identifier of the agent.
+            content: The text content of the memory.
+            importance: Weight/importance score of the memory.
+        """
+        if db.pool is None:
+            raise RuntimeError("Database pool is not initialized")
+            
         # Generate semantic embedding asynchronously via thread pool
         embedding_array = await asyncio.to_thread(model.encode, content)
         embedding = embedding_array.tolist()
@@ -29,10 +42,21 @@ class EpisodicMemoryManager:
             ''', agent_id, content, embedding, importance)
             
     @staticmethod
-    async def retrieve_context(agent_id: str, query: str, top_k: int = 5) -> list[str]:
+    async def retrieve_context(agent_id: str, query: str, top_k: int = 5) -> List[str]:
         """
         Hybrid retrieval: Semantic similarity combined with recency and importance score.
+        
+        Args:
+            agent_id: Identifier of the agent.
+            query: The context search query.
+            top_k: Number of memory items to retrieve.
+            
+        Returns:
+            A list of retrieved memory content strings.
         """
+        if db.pool is None:
+            raise RuntimeError("Database pool is not initialized")
+            
         query_embedding_array = await asyncio.to_thread(model.encode, query)
         query_embedding = query_embedding_array.tolist()
         

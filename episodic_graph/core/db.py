@@ -1,15 +1,19 @@
-import asyncpg
-from pgvector.asyncpg import register_vector
+import asyncpg # type: ignore
+from pgvector.asyncpg import register_vector # type: ignore
 from pydantic_settings import BaseSettings
+from typing import Optional, Any
 
 class Settings(BaseSettings):
     database_url: str = "postgres://postgres:postgres@localhost:5432/episodic_db"
     vector_dim: int = 384  # MiniLM-L6-v2 dimension
 
 settings = Settings()
-pool = None
+pool: Optional[asyncpg.Pool] = None
 
-async def init_db():
+async def init_db() -> None:
+    """
+    Initializes the database connection pool and creates required tables and indices.
+    """
     global pool
     
     # DEVIL MODE: Fix race condition - create extension before pool initialization
@@ -20,7 +24,7 @@ async def init_db():
         await conn.close()
         
     # DEVIL MODE: Fix un-awaited coroutine - asyncpg requires an explicit async def or coroutine function
-    async def init_connection(c):
+    async def init_connection(c: asyncpg.Connection) -> None:
         await register_vector(c)
 
     pool = await asyncpg.create_pool(
@@ -53,5 +57,9 @@ async def init_db():
             ON memories USING hnsw (embedding vector_cosine_ops)
         ''')
 
-async def close_db():
-    await pool.close()
+async def close_db() -> None:
+    """
+    Closes the database connection pool.
+    """
+    if pool is not None:
+        await pool.close()
