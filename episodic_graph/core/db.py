@@ -11,14 +11,26 @@ pool = None
 
 async def init_db():
     global pool
+    
+    # DEVIL MODE: Fix race condition - create extension before pool initialization
+    conn = await asyncpg.connect(settings.database_url)
+    try:
+        await conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
+    finally:
+        await conn.close()
+        
+    # DEVIL MODE: Fix un-awaited coroutine - asyncpg requires an explicit async def or coroutine function
+    async def init_connection(c):
+        await register_vector(c)
+
     pool = await asyncpg.create_pool(
         settings.database_url,
-        init=lambda conn: register_vector(conn)
+        min_size=10,
+        max_size=50,
+        init=init_connection
     )
     
     async with pool.acquire() as conn:
-        await conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
-        
         # Create episodic memory table
         await conn.execute(f'''
             CREATE TABLE IF NOT EXISTS memories (
@@ -27,8 +39,13 @@ async def init_db():
                 content TEXT NOT NULL,
                 embedding vector({settings.vector_dim}),
                 importance_score FLOAT DEFAULT 1.0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
             )
+        ''')
+        # DEVIL MODE: Added B-Tree index to prevent full table scans on agent_id
+        await conn.execute('''
+            CREATE INDEX IF NOT EXISTS memory_agent_id_idx 
+            ON memories (agent_id)
         ''')
         # Create HNSW index for fast approximate nearest neighbor search
         await conn.execute('''

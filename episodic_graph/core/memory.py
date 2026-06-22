@@ -1,7 +1,11 @@
 import asyncio
+import torch
 from sentence_transformers import SentenceTransformer
 from episodic_graph.core import db
 import numpy as np
+
+# DEVIL MODE: Prevent PyTorch from spinning up OpenMP threads and starving the asyncio event loop
+torch.set_num_threads(1)
 
 # Lightweight embedding model for agent context
 model = SentenceTransformer('all-MiniLM-L6-v2')
@@ -33,13 +37,21 @@ class EpisodicMemoryManager:
         query_embedding = query_embedding_array.tolist()
         
         async with db.pool.acquire() as conn:
-            # Query combines Cosine Distance with Importance and Time Decay (Sliding Window)
+            # DEVIL MODE: 2-Phase Query. 
+            # 1. Use HNSW index (ORDER BY <=> LIMIT) for fast retrieval.
+            # 2. Re-rank in memory using GREATEST to prevent negative inversion on time decay.
             records = await conn.fetch('''
+                WITH top_candidates AS (
+                    SELECT content, importance_score, created_at, embedding
+                    FROM memories
+                    WHERE agent_id = $1
+                    ORDER BY embedding <=> $2::vector
+                    LIMIT $3 * 10
+                )
                 SELECT content, 
-                       ((1 - (embedding <=> $2::vector)) * importance_score) / 
+                       (GREATEST(0, (1 - (embedding <=> $2::vector))) * importance_score) / 
                        (1 + EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at))/86400) as rank_score
-                FROM memories
-                WHERE agent_id = $1
+                FROM top_candidates
                 ORDER BY rank_score DESC
                 LIMIT $3
             ''', agent_id, query_embedding, top_k)
