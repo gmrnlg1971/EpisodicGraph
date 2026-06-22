@@ -11,11 +11,13 @@ pool = None
 
 async def init_db():
     global pool
-    pool = await asyncpg.create_pool(settings.database_url)
+    pool = await asyncpg.create_pool(
+        settings.database_url,
+        init=lambda conn: register_vector(conn)
+    )
     
     async with pool.acquire() as conn:
         await conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
-        await register_vector(conn)
         
         # Create episodic memory table
         await conn.execute(f'''

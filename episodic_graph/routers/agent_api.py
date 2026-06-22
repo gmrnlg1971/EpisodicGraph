@@ -1,38 +1,50 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
 from episodic_graph.core.memory import EpisodicMemoryManager
 
 router = APIRouter()
 
+api_key_header = APIKeyHeader(name="Authorization", auto_error=True)
+
+def verify_agent_token(api_key: str = Depends(api_key_header)) -> str:
+    if not api_key:
+        raise HTTPException(status_code=401, detail="Missing agent token")
+    return api_key.replace("Bearer ", "")
+
 class MemoryWriteRequest(BaseModel):
-    agent_id: str
     content: str
     importance: float = 1.0
 
 class MemoryReadRequest(BaseModel):
-    agent_id: str
     query: str
     top_k: int = 5
 
 @router.post("/v1/memory/store")
-async def store_memory(request: MemoryWriteRequest):
+async def store_memory(
+    request: MemoryWriteRequest,
+    agent_id: str = Depends(verify_agent_token)
+):
     """
     Stores a single agent thought/episode into the Vector DB.
     """
     await EpisodicMemoryManager.store_memory(
-        request.agent_id, 
+        agent_id, 
         request.content, 
         request.importance
     )
     return {"status": "success", "message": "Memory persisted to EpisodicGraph"}
 
 @router.post("/v1/memory/retrieve")
-async def retrieve_memory(request: MemoryReadRequest):
+async def retrieve_memory(
+    request: MemoryReadRequest,
+    agent_id: str = Depends(verify_agent_token)
+):
     """
     Retrieves the most semantically relevant memories to inject into the LLM context window.
     """
     context_clips = await EpisodicMemoryManager.retrieve_context(
-        request.agent_id, 
+        agent_id, 
         request.query, 
         request.top_k
     )

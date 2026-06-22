@@ -15,6 +15,7 @@ async def startup():
         await db.init_db()
     except Exception as e:
         print(f"Failed to connect to db: {e}")
+        raise e
 
 @app.on_event("shutdown")
 async def shutdown():
